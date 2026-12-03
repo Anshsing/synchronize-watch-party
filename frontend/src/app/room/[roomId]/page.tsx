@@ -203,6 +203,16 @@ export default function RoomPage() {
     newSocket.on("kicked", () => setError({ title: 'Terminated', message: 'You were removed by the host.' }));
     newSocket.on("controls-toggled", (locked: boolean) => setControlsLocked(locked));
 
+    newSocket.on("host-transferred", ({ newHostSocketId, oldHostSocketId }: { newHostSocketId: string, oldHostSocketId: string }) => {
+      setAmIHost(newSocket.id === newHostSocketId);
+      setUsers(prev => {
+        const updated = { ...prev };
+        if (updated[oldHostSocketId]) updated[oldHostSocketId] = { ...updated[oldHostSocketId], isHost: false };
+        if (updated[newHostSocketId]) updated[newHostSocketId] = { ...updated[newHostSocketId], isHost: true };
+        return updated;
+      });
+    });
+
     newSocket.on("receive-message", (msg: ChatMessage) => {
       setChatMessages(prev => [...prev, msg]);
     });
@@ -300,6 +310,12 @@ export default function RoomPage() {
   const toggleControls = () => {
     if (socket && amIHost) {
       socket.emit('toggle-controls', { roomId, locked: !controlsLocked });
+    }
+  };
+
+  const transferHost = (targetSocketId: string) => {
+    if (socket && amIHost) {
+      socket.emit('transfer-host', { roomId, targetSocketId });
     }
   };
 
@@ -541,56 +557,67 @@ export default function RoomPage() {
               </div>
             </div>
 
-            {/* Remote Videos */}
-            {Object.entries(remoteStreams).map(([peerSocketId, stream]) => {
-              const user = users[peerSocketId] || { name: "Connecting...", isHost: false, hasCamera: true };
-              const isPinned = pinnedUserId === peerSocketId;
+            {/* Remote Participants */}
+            {Object.entries(users)
+              .filter(([peerSocketId]) => peerSocketId !== socket?.id)
+              .map(([peerSocketId, user]) => {
+                const stream = remoteStreams[peerSocketId];
+                const isPinned = pinnedUserId === peerSocketId;
 
-              return (
-                <div key={peerSocketId} className={`relative group rounded-xl transition-all ${isPinned ? 'ring-2 ring-purple-500' : ''}`}>
-                  <div className="absolute -inset-0.5 bg-white/10 rounded-xl blur opacity-20 transition duration-300 group-hover:opacity-40"></div>
-                  <div className="relative rounded-xl overflow-hidden border border-white/10 bg-black/70 shadow-lg aspect-video flex items-center justify-center">
-                    {user.hasCamera !== false ? (
-                      <video
-                        autoPlay
-                        playsInline
-                        className="w-full h-full object-cover"
-                        ref={el => { if (el) el.srcObject = stream; }}
-                      />
-                    ) : (
-                      <div className="text-gray-600 flex flex-col items-center">
-                        <svg className="w-6 h-6 mb-1" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 10l4.553-2.276A1 1 0 0121 8.618v6.764a1 1 0 01-1.447.894L15 14M5 18h8a2 2 0 002-2V8a2 2 0 00-2-2H5a2 2 0 00-2 2v8a2 2 0 002 2z" /></svg>
-                        <span className="text-[10px] tracking-widest font-bold">NO SIGNAL</span>
-                      </div>
-                    )}
-
-                    {/* Pin remote user to PiP */}
-                    <button
-                      onClick={() => setPinnedUserId(isPinned ? null : peerSocketId)}
-                      className={`absolute top-2 right-2 p-1.5 rounded-lg backdrop-blur-md text-xs transition-all ${isPinned ? 'bg-purple-600 text-white shadow-lg' : 'bg-black/60 text-gray-300 hover:bg-white/20'}`}
-                      title={isPinned ? "Unpin from PiP" : "Pin to Picture-in-Picture"}
-                    >
-                      📌 {isPinned ? "Pinned" : "Pin PiP"}
-                    </button>
-
-                    <div className="absolute bottom-0 left-0 right-0 bg-gradient-to-t from-black via-black/80 to-transparent pt-6 pb-2.5 px-3 flex justify-between items-end">
-                      <p className="text-xs font-semibold text-gray-200 tracking-wide truncate">
-                        {user.name} {user.isHost && <span className="text-yellow-400 text-[10px]">👑</span>}
-                      </p>
-                      
-                      {amIHost && !user.isHost && (
-                        <button 
-                          onClick={() => kickUser(peerSocketId)}
-                          className="opacity-0 translate-y-2 group-hover:opacity-100 group-hover:translate-y-0 bg-red-500/20 hover:bg-red-600 border border-red-500/50 hover:border-red-500 text-white text-[10px] font-bold px-2 py-1 rounded-md transition-all duration-300 shadow-[0_0_10px_rgba(239,68,68,0.3)] backdrop-blur-md"
-                        >
-                          KICK
-                        </button>
+                return (
+                  <div key={peerSocketId} className={`relative group rounded-xl transition-all ${isPinned ? 'ring-2 ring-purple-500' : ''}`}>
+                    <div className="absolute -inset-0.5 bg-white/10 rounded-xl blur opacity-20 transition duration-300 group-hover:opacity-40"></div>
+                    <div className="relative rounded-xl overflow-hidden border border-white/10 bg-black/70 shadow-lg aspect-video flex items-center justify-center">
+                      {stream && user.hasCamera !== false ? (
+                        <video
+                          autoPlay
+                          playsInline
+                          className="w-full h-full object-cover"
+                          ref={el => { if (el && el.srcObject !== stream) el.srcObject = stream; }}
+                        />
+                      ) : (
+                        <div className="text-gray-600 flex flex-col items-center">
+                          <svg className="w-6 h-6 mb-1" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 10l4.553-2.276A1 1 0 0121 8.618v6.764a1 1 0 01-1.447.894L15 14M5 18h8a2 2 0 002-2V8a2 2 0 00-2-2H5a2 2 0 00-2 2v8a2 2 0 002 2z" /></svg>
+                          <span className="text-[10px] tracking-widest font-bold">{stream ? 'CAMERA OFF' : 'NO SIGNAL'}</span>
+                        </div>
                       )}
+
+                      {/* Pin remote user to PiP */}
+                      <button
+                        onClick={() => setPinnedUserId(isPinned ? null : peerSocketId)}
+                        className={`absolute top-2 right-2 p-1.5 rounded-lg backdrop-blur-md text-xs transition-all ${isPinned ? 'bg-purple-600 text-white shadow-lg' : 'bg-black/60 text-gray-300 hover:bg-white/20'}`}
+                        title={isPinned ? "Unpin from PiP" : "Pin to Picture-in-Picture"}
+                      >
+                        📌 {isPinned ? "Pinned" : "Pin PiP"}
+                      </button>
+
+                      <div className="absolute bottom-0 left-0 right-0 bg-gradient-to-t from-black via-black/80 to-transparent pt-6 pb-2.5 px-3 flex justify-between items-end gap-2">
+                        <p className="text-xs font-semibold text-gray-200 tracking-wide truncate">
+                          {user.name} {user.isHost && <span className="text-yellow-400 text-[10px]">👑 HOST</span>}
+                        </p>
+                        
+                        {amIHost && !user.isHost && (
+                          <div className="flex gap-1.5 opacity-0 translate-y-2 group-hover:opacity-100 group-hover:translate-y-0 transition-all duration-300">
+                            <button
+                              onClick={() => transferHost(peerSocketId)}
+                              title="Pass Host to this user"
+                              className="bg-amber-500/20 hover:bg-amber-600 border border-amber-500/50 hover:border-amber-500 text-amber-200 hover:text-white text-[10px] font-bold px-2 py-1 rounded-md shadow-[0_0_10px_rgba(245,158,11,0.3)] backdrop-blur-md"
+                            >
+                              👑 HOST
+                            </button>
+                            <button 
+                              onClick={() => kickUser(peerSocketId)}
+                              className="bg-red-500/20 hover:bg-red-600 border border-red-500/50 hover:border-red-500 text-white text-[10px] font-bold px-2 py-1 rounded-md shadow-[0_0_10px_rgba(239,68,68,0.3)] backdrop-blur-md"
+                            >
+                              KICK
+                            </button>
+                          </div>
+                        )}
+                      </div>
                     </div>
                   </div>
-                </div>
-              );
-            })}
+                );
+              })}
           </div>
         </div>
       </main>

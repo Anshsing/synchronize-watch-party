@@ -233,7 +233,8 @@ io.on('connection', (socket) => {
 
     socket.join(roomId);
     
-    const isHost = (hostToken === room.hostToken);
+    const hasActiveHost = room.hostSocketId && activeRooms[roomId]?.users[room.hostSocketId];
+    const isHost = Boolean(hostToken && hostToken === room.hostToken && !hasActiveHost);
     if (isHost) {
       await DB.updateRoom({ roomId }, { hostSocketId: socket.id });
     }
@@ -282,6 +283,24 @@ io.on('connection', (socket) => {
     if (await verifyHost(roomId, socket.id)) {
       await DB.updateRoom({ roomId: String(roomId).toUpperCase() }, { controlsLocked: locked });
       io.to(String(roomId).toUpperCase()).emit('controls-toggled', locked);
+    }
+  });
+
+  socket.on('transfer-host', async ({ roomId, targetSocketId }) => {
+    const upperRoomId = String(roomId).toUpperCase();
+    if (await verifyHost(upperRoomId, socket.id)) {
+      if (activeRooms[upperRoomId]?.users[targetSocketId]) {
+        await DB.updateRoom({ roomId: upperRoomId }, { hostSocketId: targetSocketId });
+        if (activeRooms[upperRoomId].users[socket.id]) {
+          activeRooms[upperRoomId].users[socket.id].isHost = false;
+        }
+        activeRooms[upperRoomId].users[targetSocketId].isHost = true;
+        console.log(`[ACTIVITY] Host transferred from ${socket.id} to ${targetSocketId} in ${upperRoomId}`);
+        io.to(upperRoomId).emit('host-transferred', {
+          newHostSocketId: targetSocketId,
+          oldHostSocketId: socket.id
+        });
+      }
     }
   });
 
